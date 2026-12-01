@@ -1,0 +1,180 @@
+name: Web release
+
+# Builds the browser version (apps/wordcraft-web) and packs it as wordcraft-web-<version>.zip with
+# packaging/web/package.sh: the static site, with the CJK font the app fetches in fonts/, the
+# sample server configs and HOSTING.md. Hosting notes: packaging/web/README.md.
+#
+# - Push a tag `web-v<version>` (e.g. `web-v0.18.1`): builds the zip and publishes it as a GitHub
+#   release of that tag, with its SHA-256.
+# - Run it by hand (Actions › Web release › Run workflow): builds the zip and keeps it as a workflow
+#   artifact for 30 days; nothing is published.
+#
+# Only the web build: the full release (every platform, signing) is release.yml.
+on:
+  push:
+    tags: ["web-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The craft-fonts commit ci.yml and release.yml build with.
+  CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
+  # trunk, from its release, checked against the SHA-256 that release publishes.
+  TRUNK_VERSION: v0.22.2
+  TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+
+jobs:
+  build:
+    name: Build wordcraft-web zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: ${{ env.CRAFT_FONTS_REF }}
+      # Sets CRAFT_I18N_DIR and CRAFT_I18N_REQUIRED=1: a web zip without translations fails the build.
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: Install trunk
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/trunk.tar.gz" "$url"
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$RUNNER_TEMP/bin" trunk
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Choose the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          sha="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#web-v}"
+          else
+            version="$base-web.$GITHUB_RUN_NUMBER.g${sha:0:12}"
+          fi
+          # The version names files and the release: letters, digits, dots, dashes and plus only.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::version '$version' is not <major>.<minor>.<patch>[-suffix] (tag web-v<version>)"
+            exit 1
+          fi
+          {
+            echo "WORDCRAFT_VERSION=$version"
+            echo "WORDCRAFT_BUILD_SHA=$sha"
+            echo "WORDCRAFT_BUILD_DATE=$(date -u +%Y-%m-%d)"
+            echo "CRAFT_FONTS_DIR=$GITHUB_WORKSPACE/craft-fonts"
+            echo "DIST=$RUNNER_TEMP/web-dist"
+          } >>"$GITHUB_ENV"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Build and pack
+        run: bash packaging/web/package.sh
+      - name: Check the zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$DIST/wordcraft-web-$WORDCRAFT_VERSION.zip"
+          root="wordcraft-web-$WORDCRAFT_VERSION"
+          list="$(unzip -Z1 "$zip")"
+          need() {
+            grep -qxE "$1" <<<"$list" || { echo "::error::$zip has no file matching $1"; exit 1; }
+          }
+          need "$root/index.html"
+          need "$root/wordcraft-web-[0-9a-f]+\.js"
+          need "$root/wordcraft-web-[0-9a-f]+_bg\.wasm"
+          need "$root/_headers"
+          need "$root/\.htaccess"
+          need "$root/HOSTING\.md"
+          # The served CJK font and its licence: without them Chinese, Japanese and Korean draw as boxes.
+          font="fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"
+          need "$root/$font"
+          need "$root/fonts/noto-sans-cjk-sc/OFL\.txt"
+          # The app checks the font against the manifest's SHA-256 (Subresource Integrity).
+          want="$(awk -F' [|] ' -v f="$font" '$3 == f { print $7 }' "$CRAFT_FONTS_DIR/fonts/manifest.txt")"
+          got="$(unzip -p "$zip" "$root/$font" | sha256sum | cut -d' ' -f1)"
+          if [[ -z "$want" || "$want" != "$got" ]]; then
+            echo "::error::$font in the zip has SHA-256 $got, the craft-fonts manifest says '$want'"
+            exit 1
+          fi
+          (cd "$DIST" && sha256sum "wordcraft-web-$WORDCRAFT_VERSION.zip" >"wordcraft-web-$WORDCRAFT_VERSION.zip.sha256")
+          {
+            echo "### wordcraft-web $WORDCRAFT_VERSION"
+            echo
+            echo '```'
+            unzip -l "$zip" | grep -E '\.(wasm|js|html|otf)$' | awk '{ printf "%10.1f MB  %s\n", $1 / 1048576, $4 }'
+            stat -c %s "$zip" | awk '{ printf "%10.1f MB  (the zip)\n", $1 / 1048576 }'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Keep the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wordcraft-web-${{ steps.version.outputs.version }}
+          path: |
+            ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip
+            ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+          # Already compressed.
+          compression-level: 0
+
+  release:
+    name: Publish the GitHub release
+    needs: build
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'web-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only this job publishes, so only it can write.
+    permissions:
+      contents: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wordcraft-web-${{ needs.build.outputs.version }}
+          path: release
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="release/wordcraft-web-$VERSION.zip"
+          notes="WordCraft for the web, $VERSION, built from $GITHUB_SHA.
+
+          Unzip and upload the contents of \`wordcraft-web-$VERSION/\` to any static web server; \`HOSTING.md\` inside lists the server settings (MIME types, compression, caching) and has nginx, Caddy, Apache and Netlify/Cloudflare examples. Upload the \`fonts/\` folder too: the app fetches its Chinese, Japanese and Korean font from it.
+
+          SHA-256: \`$(cut -d' ' -f1 "$zip.sha256")\`"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "WordCraft Web $VERSION" \
+            --notes "$notes"
