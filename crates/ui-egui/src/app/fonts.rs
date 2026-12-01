@@ -28,7 +28,21 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let fonts = fonts.on_demand(Arc::new(SystemCandidates));
+    #[cfg(target_arch = "wasm32")]
+    let fonts = fonts.craft_faces(&web_han_faces());
     fonts
+}
+
+/// The document font database's Han faces as interface faces, for the web build: a browser has no
+/// system fonts to fall back on, and the web build embeds no interface CJK face of its own. The
+/// bytes are the document copy's, so the face is embedded once (#1429, #5621).
+#[cfg(target_arch = "wasm32")]
+fn web_han_faces() -> Vec<EmbeddedFace> {
+    wordcraft_fonts::CRAFT_FONTS
+        .iter()
+        .filter(|f| f.scripts.contains(&"Hans"))
+        .map(|f| EmbeddedFace { family: f.family, style: f.style, scripts: f.scripts, index: 0, bytes: f.bytes, role: None })
+        .collect()
 }
 
 #[cfg(test)]

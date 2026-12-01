@@ -1,8 +1,9 @@
 //! Optional craft-fonts build input (https://github.com/storytold/craft-fonts, recipe from its
 //! `docs/integration.md`). With `CRAFT_FONTS_DIR=<checkout>` the fonts in its
 //! `fonts/manifest.txt` are embedded as `CRAFT_FONTS`; unset, `CRAFT_FONTS` is empty. Web
-//! (wasm32) builds embed only the Georgian interface face (about 230 KB), to stay within the web
-//! size budget; the Japanese one is 4.7 MB. With `CRAFT_FONTS_REQUIRED` (releases), a native
+//! (wasm32) builds embed only the Arabic and Georgian faces and the Simplified Chinese face (Noto
+//! Sans CJK SC, about 16 MB, which also covers Traditional Chinese, Japanese and Korean), to stay
+//! within the web size budget; the interface shares the Chinese face's bytes. With `CRAFT_FONTS_REQUIRED` (releases), a native
 //! build also fails when the checkout has no font for a CJK interface language (Japanese,
 //! Simplified Chinese), as an outdated pin once did (#241). It only reads the local checkout: no
 //! network.
@@ -56,9 +57,11 @@ fn craft_fonts(dir: &std::path::Path) -> Result<(String, Vec<String>), String> {
         let [family, style, file, scripts, ..] = f.as_slice() else {
             return Err(format!("malformed manifest line: {line}"));
         };
-        // Arabic interface faces are small, so the web build keeps them too.
-        let small_ui_face = scripts.split(',').any(|s| matches!(s.trim(), "Arab" | "Geor"));
-        if wasm && !small_ui_face {
+        // Arabic and Georgian faces are small, so the web build keeps them. A browser has no system
+        // fonts to fall back on, so it also keeps the one Han face: its OTF maps Traditional and
+        // Simplified hanzi, kana and Hangul, so Chinese, Japanese and Korean text draws (#1429, #5621).
+        let web_face = scripts.split(',').any(|s| matches!(s.trim(), "Arab" | "Geor" | "Hans"));
+        if wasm && !web_face {
             continue;
         }
         let path = dir.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;

@@ -48,7 +48,9 @@ fn embed_fonts(catalogs: Vec<std::path::PathBuf>) {
     // manifest marks interface faces (`role` `ui`); with an older one it embeds none and falls back to the
     // Latin faces, so `CRAFT_FONTS_REQUIRED` binds the native build only.
     let embed = craft_fonts_build::Embed::new().subset_to(catalogs).filter(move |face| !wasm || face.has_script("Jpan"));
-    let embed = if wasm { embed.required(false) } else { embed };
+    // The web interface draws CJK with the document database's Han face (`app::fonts::web_han_faces`), so the
+    // catalog check counts it as embedded.
+    let embed = if wasm { embed.required(false).embedded_elsewhere(&["Noto Sans CJK SC"]) } else { embed };
     let embedded = embed.write("craft_fonts.rs");
     if let Err(e) = embedded {
         println!("cargo::error={e}");
