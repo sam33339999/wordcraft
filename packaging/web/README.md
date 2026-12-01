@@ -7,8 +7,8 @@ static site in `wordcraft-web-<version>/`:
 |---|---|
 | `index.html` | The page. It loads everything through relative URLs. |
 | `wordcraft-web-<hash>.js` | wasm-bindgen glue (generated, ES module) |
-| `wordcraft-web-<hash>_bg.wasm` | The app, about 13 MB, or 5 MB with compression |
-| `fonts/` | Fonts the app fetches only when text needs them: Noto Sans CJK SC (about 16 MB) for Chinese, Japanese and Korean, with its licence. Upload it with the rest; without it those characters show as boxes and the status bar says the download failed. |
+| `wordcraft-web-<hash>_bg.wasm` | The app, about 125 MB, or 40 MB with gzip |
+| `fonts/` | Fonts the app fetches only when text needs them: Noto Sans CJK SC (about 16 MB, 14 MB with gzip) for Chinese, Japanese and Korean, with its licence (`OFL.txt`, keep it beside the font). Upload it with the rest; without it those characters show as boxes and the status bar says the download failed. |
 | `_headers`, `.htaccess` | Sample header rules for Netlify/Cloudflare Pages and Apache |
 
 There is no server-side code. Upload the folder's contents anywhere that serves static files.
@@ -17,19 +17,28 @@ There is no server-side code. Upload the folder's contents anywhere that serves 
 
 All URLs in `index.html` are relative (`public_url = "./"` in `apps/wordcraft-web/Trunk.toml`),
 so the site works at a domain root (`https://example.com/`), under a prefix
-(`https://example.com/tools/wordcraft/`) and from a CDN bucket. The asset names carry a content
-hash, so they can be cached forever. Only `index.html` needs revalidation.
+(`https://example.com/tools/wordcraft/`) and from a CDN bucket. Under a prefix, open the URL with
+its trailing slash (`/tools/wordcraft/`): without it the relative URLs resolve one folder up. The
+`.wasm` and `.js` names carry a content hash, so they can be cached forever; `index.html` and the
+files in `fonts/` keep their names from release to release and need revalidation.
 
 ## Required server settings
 
 - **MIME type:** serve `.wasm` as `application/wasm`. Browsers refuse to stream-compile it under
   any other type, and the app then loads slowly or not at all. Serve `.js` as `text/javascript`.
   Most hosts already do both. For nginx, check that `mime.types` has `application/wasm wasm;`.
-- **Compression:** turn on gzip or Brotli for `.wasm`, `.js` and `.html`. That takes the
-  download from about 13 MB to about 5 MB. You can also precompress (`brotli -k *.wasm`) and let
-  the server send `Content-Encoding: br`.
+  Serve `.otf` as `font/otf`.
+- **Compression:** turn on gzip, Brotli or zstd for `.wasm`, `.js`, `.html` and `.otf`. With gzip
+  the wasm goes from about 125 MB to about 40 MB, and the CJK font from 16 MB to 14 MB. You can also
+  precompress (`gzip -k -9 *.wasm`) and let the server send the `.gz` file (nginx `gzip_static on`).
 - **Caching:** `Cache-Control: public, max-age=31536000, immutable` on the hashed `.wasm` and
-  `.js` files, and `no-cache` on `index.html`.
+  `.js` files, and `no-cache` on `index.html` and on `fonts/`. Never cache `fonts/` as immutable:
+  the app checks each font against the SHA-256 it was built with (Subresource Integrity), so a
+  browser holding an older font under the same URL would refuse it after an update. With
+  `no-cache` an unchanged font costs a `304 Not Modified`.
+- **File size limits:** some static hosts cap the size of one file (check your host's limits);
+  the wasm is about 125 MB. Where it is over the cap, serve the site from a bucket or CDN, or your
+  own server.
 - **HTTPS:** WebGPU (and the clipboard) only work in a secure context, which means `https://`
   or `http://localhost`. Over plain HTTP elsewhere, the app falls back to WebGL2.
 - **No special isolation headers:** WordCraft doesn't use `SharedArrayBuffer`, so it doesn't
@@ -37,17 +46,36 @@ hash, so they can be cached forever. Only `index.html` needs revalidation.
   COEP `require-corp`, also send `Cross-Origin-Resource-Policy: same-origin` (or `cross-origin`
   when the files live on a CDN) on the app's files.
 
-nginx example:
+nginx example (the site's files in `/srv/wordcraft/`):
 
 ```nginx
 location /wordcraft/ {
-    types { application/wasm wasm; text/javascript js; text/html html; }
+    alias /srv/wordcraft/;
+    types { application/wasm wasm; text/javascript js; text/html html; font/otf otf; text/plain txt; }
     gzip on;
-    gzip_types application/wasm text/javascript text/html;
+    gzip_types application/wasm text/javascript text/html font/otf;
     location ~* \.(wasm|js)$ { add_header Cache-Control "public, max-age=31536000, immutable"; }
+    location ~* /fonts/ { add_header Cache-Control "no-cache"; }
     location ~* index\.html$ { add_header Cache-Control "no-cache"; }
 }
 ```
+
+Caddy example (Caddy already sends the right MIME types):
+
+```caddy
+example.com {
+	root * /srv/wordcraft
+	encode zstd gzip
+	@hashed path *.wasm *.js
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@revalidate path /fonts/* / /index.html
+	header @revalidate Cache-Control "no-cache"
+	file_server
+}
+```
+
+Apache: the `.htaccess` in the folder (needs `AllowOverride` for it, `mod_headers` and
+`mod_deflate`). Netlify and Cloudflare Pages: the `_headers` file.
 
 Local test: `python3 -m http.server 8765` inside the folder, then open http://localhost:8765/.
 
@@ -146,6 +174,8 @@ await init({ module_or_path: "./wordcraft-web-<hash>_bg.wasm" });
 
 - Saves are not downloads in this mode: the `bytes` in `wordcraft:save` hold the saved document,
   and the host decides where the file goes.
+- The app fetches its CJK font from `fonts/…` relative to the **host page's** URL, not the wasm's:
+  serve the `fonts/` folder beside the page, or Chinese, Japanese and Korean text shows as boxes.
 - `?author=` on the page's URL still names the user for new comments and tracked changes.
 - An unframed page that uses `?host=parent` keeps the normal app with downloads.
   `data-host="page"` turns this mode on only when `?host=parent` is absent: if `?host=parent` is
