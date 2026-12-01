@@ -130,17 +130,22 @@ jobs:
             stat -c %s "$zip" | awk '{ printf "%10.1f MB  (the zip)\n", $1 / 1048576 }'
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+      # Each file is kept as it is (`archive: false`), so the artifact downloads as the zip itself
+      # instead of a zip that holds the zip; the artifact takes the file's name.
       - name: Keep the zip
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wordcraft-web-${{ steps.version.outputs.version }}
-          path: |
-            ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip
-            ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip.sha256
+          path: ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip
+          archive: false
           if-no-files-found: error
           retention-days: 30
-          # Already compressed.
-          compression-level: 0
+      - name: Keep its SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.DIST }}/wordcraft-web-${{ steps.version.outputs.version }}.zip.sha256
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
 
   release:
     name: Publish the GitHub release
@@ -158,8 +163,17 @@ jobs:
           egress-policy: audit
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: wordcraft-web-${{ needs.build.outputs.version }}
+          name: wordcraft-web-${{ needs.build.outputs.version }}.zip
           path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wordcraft-web-${{ needs.build.outputs.version }}.zip.sha256
+          path: release
+      - name: Check the SHA-256
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: cd release && sha256sum --check --strict "wordcraft-web-$VERSION.zip.sha256"
       - name: Create the release
         shell: bash
         env:
