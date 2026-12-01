@@ -203,6 +203,40 @@ fn a_run_without_a_covering_face_keeps_the_per_character_path() {
     assert!(bundled.fallback_for_run(&chars, latin.id(), false, false).is_none());
 }
 
+/// The web app fetches served fonts for the characters no face covers (#1429): a miss is handed out
+/// once, and a fetched font that maps it ends the miss and bumps the generation, so the app lays
+/// the document out again.
+#[test]
+fn a_fetched_font_draws_the_characters_a_fallback_search_missed() {
+    const MONO: &[u8] = include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf");
+    let db = FontDb::with_font_dirs(Vec::new());
+    db.faces.write().unwrap().retain(|face| BUNDLED.iter().any(|bytes| std::ptr::eq(face.data(), *bytes)) && face.family != "JetBrains Mono");
+    db.set_system_fallback(false);
+    let mono = make_face(FontBytes::Static(MONO), 0, "JetBrains Mono".into(), "Regular".into(), "JetBrains Mono".into(), Vec::new()).unwrap();
+    // A character only the monospace face maps (its box drawing and arrows), standing in for a
+    // CJK character only the served face maps.
+    let only_mono = |c: &char| mono.covers(*c) && !db.faces.read().unwrap().iter().any(|f| f.covers(*c));
+    let Some(missing) = ('\u{2190}'..='\u{2BFF}').find(only_mono) else {
+        eprintln!("skipped: every symbol JetBrains Mono maps is in another bundled face");
+        return;
+    };
+    db.take_wanted_chars();
+
+    assert!(db.fallback_for(missing, 0).is_none());
+    assert_eq!(db.take_wanted_chars(), vec![missing]);
+    assert!(db.fallback_for(missing, 0).is_none());
+    assert!(db.take_wanted_chars().is_empty(), "a cached miss is not handed out again");
+    assert!(db.fallback_for_run(&['a', missing, ' '], 0, false, false).is_none());
+    assert_eq!(db.take_wanted_chars(), vec![missing], "a run's uncovered character; not its covered or blank ones");
+
+    let before = db.generation();
+    assert!(db.add_fetched_font(MONO.to_vec()) > 0);
+    assert!(db.generation() > before, "the app lays out again");
+    assert_eq!(db.fallback_for(missing, 0).map(|f| f.family.clone()).as_deref(), Some("JetBrains Mono"));
+    assert!(db.user_fonts().is_empty(), "a fetched font is not one the user added");
+    assert_eq!(db.add_fetched_font(MONO.to_vec()), 0, "fetched twice, added once");
+}
+
 #[test]
 fn a_family_named_for_a_heavy_weight_is_that_heavy() {
     let face = |bytes: &'static [u8], family: &str| {

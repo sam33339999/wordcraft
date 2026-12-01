@@ -8,3 +8,10 @@ filehash = true
 [serve]
 addresses = ["127.0.0.1"]
 port = 8771
+
+# The craft-fonts faces the web build serves instead of embedding (crates/ui-egui/build.rs copies them to
+# dist/web-fonts during the cargo build): published as the site's fonts/, fetched when text needs them.
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-c", "if [ -d ../../dist/web-fonts ]; then mkdir -p \"$TRUNK_STAGING_DIR/fonts\" && cp -R ../../dist/web-fonts/. \"$TRUNK_STAGING_DIR/fonts/\"; fi"]

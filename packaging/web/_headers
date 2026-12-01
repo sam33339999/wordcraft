@@ -11,3 +11,11 @@
 
 /index.html
   Cache-Control: no-cache
+
+# Fonts keep their names from release to release and are checked against their SHA-256: revalidate,
+# never immutable, or a browser holding an older copy refuses the new one.
+/fonts/*
+  Cache-Control: no-cache
+
+/fonts/*.otf
+  Content-Type: font/otf

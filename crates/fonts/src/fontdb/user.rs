@@ -481,6 +481,18 @@ impl FontDb {
         added
     }
 
+    /// Add a font file the app fetched for this run (the web app's served craft-fonts faces): not
+    /// recorded as a user font, never stored. Faces already available are kept. Lookups made while
+    /// it was missing are forgotten ([`FontDb::generation`]), so text that fell back to nothing
+    /// lays out again in it. Returns how many faces were added.
+    pub fn add_fetched_font(&self, bytes: Vec<u8>) -> usize {
+        let added = self.add_fonts(vec![(bytes, None)]);
+        if added > 0 {
+            self.fonts_changed();
+        }
+        added
+    }
+
     /// Remove document fonts added for `families`: their faces leave the font list
     /// and cached fallback choices are forgotten ([`FontDb::generation`]).
     #[cfg(any(test, feature = "test-support"))]
