@@ -3,7 +3,7 @@
 # e.g. `make web CRAFT_FONTS_DIR=/abs/path/craft-fonts`.
 #
 # First time:   make setup      (wasm target, trunk, craft-fonts and craft-i18n checkouts)
-# Web app:      make web        (release build into dist/web)
+# Web app:      make web        (release build into dist/web: the wasm, and fonts/ fetched when text needs them)
 #               make web-serve  (serve dist/web on http://127.0.0.1:8771/?sample)
 
 SHELL := bash
@@ -59,7 +59,7 @@ craft-i18n: ## Check out craft-i18n at the commit in craft-i18n.rev
 	git -C "$(CRAFT_I18N_DIR)" checkout -q --detach FETCH_HEAD
 	@echo "craft-i18n at $$(git -C "$(CRAFT_I18N_DIR)" rev-parse --short HEAD)"
 
-web: ## Release build of the web app into dist/web (needs `make setup` once)
+web: ## Release build of the web app into dist/web, with the CJK font in dist/web/fonts (needs `make setup` once)
 	@[ -f "$(CRAFT_FONTS_DIR)/fonts/manifest.txt" ] || { echo "no craft-fonts at $(CRAFT_FONTS_DIR): run make craft-fonts" >&2; exit 1; }
 	@[ -d "$(CRAFT_I18N_DIR)/locales" ] || { echo "no craft-i18n at $(CRAFT_I18N_DIR): run make craft-i18n" >&2; exit 1; }
 	cd apps/wordcraft-web && trunk build --release

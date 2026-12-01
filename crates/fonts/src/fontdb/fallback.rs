@@ -8,6 +8,10 @@ use super::{Arc, FontDb};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{HashMap, Ordering};
 
+/// The most characters [`FontDb::take_wanted_chars`] holds between calls: a document in a script no
+/// served font has can't grow it without bound.
+const MAX_WANTED_CHARS: usize = 4096;
+
 impl FontDb {
     /// First face (fallback family first, then load order) that covers `c`; on native, system
     /// fonts are cataloged and loaded lazily the first time no loaded face covers a character.
@@ -74,7 +78,29 @@ impl FontDb {
         if found.is_some() {
             return (found, n);
         }
-        self.system_search(c, exclude)
+        let (found, n) = self.system_search(c, exclude);
+        if found.is_none() {
+            self.want(std::iter::once(c));
+        }
+        (found, n)
+    }
+
+    /// Remember characters no face covers, for a host that can fetch fonts ([`Self::take_wanted_chars`]).
+    /// Searches that miss are cached until the fonts change, so each is remembered once per change.
+    fn want(&self, chars: impl IntoIterator<Item = char>) {
+        let mut wanted = self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for c in chars.into_iter().filter(|c| !c.is_whitespace() && !c.is_control()) {
+            if wanted.len() >= MAX_WANTED_CHARS {
+                break;
+            }
+            wanted.insert(c);
+        }
+    }
+
+    /// The characters fallback searches found no face for since the last call, and forget them. The web
+    /// app fetches the served fonts that map them (wordcraft-web); elsewhere nothing reads them.
+    pub fn take_wanted_chars(&self) -> Vec<char> {
+        std::mem::take(&mut *self.wanted.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_iter().collect()
     }
 
     fn circle_fallback(&self, c: char, exclude: u32) -> Option<Arc<FontFace>> {
@@ -226,7 +252,14 @@ impl FontDb {
                 (base, checked) = self.loaded_covering(chars, exclude);
             }
         }
-        let Some(base) = base else { return (None, checked) };
+        let Some(base) = base else {
+            let uncovered: Vec<char> = {
+                let faces = self.read_faces();
+                chars.iter().copied().filter(|c| !faces.iter().any(|f| f.id != exclude && f.covers(*c))).collect()
+            };
+            self.want(uncovered);
+            return (None, checked);
+        };
         if !bold && !italic {
             return (Some(base), checked);
         }

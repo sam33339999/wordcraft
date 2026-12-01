@@ -48,11 +48,37 @@ fn embed_fonts(catalogs: Vec<std::path::PathBuf>) {
     // manifest marks interface faces (`role` `ui`); with an older one it embeds none and falls back to the
     // Latin faces, so `CRAFT_FONTS_REQUIRED` binds the native build only.
     let embed = craft_fonts_build::Embed::new().subset_to(catalogs).filter(move |face| !wasm || face.has_script("Jpan"));
-    // The web interface draws CJK with the document database's Han face (`app::fonts::web_han_faces`), so the
-    // catalog check counts it as embedded.
-    let embed = if wasm { embed.required(false).embedded_elsewhere(&["Noto Sans CJK SC"]) } else { embed };
+    // The web build fetches its CJK face at run time (`serve_fonts`), so the catalog check counts it.
+    let embed = if wasm { embed.required(false).embedded_elsewhere(SERVED_FAMILIES) } else { embed };
     let embedded = embed.write("craft_fonts.rs");
     if let Err(e) = embedded {
+        println!("cargo::error={e}");
+    }
+    serve_fonts(wasm);
+}
+
+/// The craft-fonts families a web build serves beside its wasm instead of embedding: Noto Sans CJK SC maps
+/// Simplified and Traditional hanzi, kana and Hangul, so one file draws Chinese, Japanese and Korean (#1429, #5621).
+const SERVED_FAMILIES: &[&str] = &["Noto Sans CJK SC"];
+
+/// Write `craft_served_fonts.rs`, the faces a web build fetches at run time (`SERVED_FONTS`), and copy their files
+/// and licences to `dist/web-fonts/`, which `apps/wordcraft-web/Trunk.toml` publishes as the site's `fonts/`. A
+/// native build serves nothing: it reads installed fonts.
+fn serve_fonts(wasm: bool) {
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_served_fonts.rs");
+    if !wasm {
+        if let Err(e) = std::fs::write(&out, "&[]\n") {
+            println!("cargo::error=writing {}: {e}", out.display());
+        }
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/web-fonts");
+    let served = craft_fonts_build::Embed::new()
+        .filter(|face| SERVED_FAMILIES.contains(&face.family.as_str()))
+        .required(false)
+        .serve(dir, "fonts/")
+        .write(&out);
+    if let Err(e) = served {
         println!("cargo::error={e}");
     }
 }

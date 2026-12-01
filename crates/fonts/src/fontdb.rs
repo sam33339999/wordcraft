@@ -69,6 +69,8 @@ pub struct FontDb {
     user: RwLock<user::UserFonts>,
     /// Bumped whenever user fonts are added or removed ([`FontDb::generation`]).
     generation: AtomicU64,
+    /// Characters a fallback search found no face for ([`FontDb::take_wanted_chars`]).
+    wanted: Mutex<std::collections::BTreeSet<char>>,
     /// The folders the system font scan reads (the platform's font folders for [`FontDb::global`]).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     font_dirs: Vec<std::path::PathBuf>,
@@ -137,6 +139,7 @@ impl FontDb {
             catalog: RwLock::new(Vec::new()),
             user: RwLock::new(user::UserFonts::default()),
             generation: AtomicU64::new(0),
+            wanted: Mutex::new(std::collections::BTreeSet::new()),
             font_dirs,
             #[cfg(not(target_arch = "wasm32"))]
             cataloged: std::sync::OnceLock::new(),

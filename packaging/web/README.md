@@ -8,6 +8,7 @@ static site in `wordcraft-web-<version>/`:
 | `index.html` | The page. It loads everything through relative URLs. |
 | `wordcraft-web-<hash>.js` | wasm-bindgen glue (generated, ES module) |
 | `wordcraft-web-<hash>_bg.wasm` | The app, about 13 MB, or 5 MB with compression |
+| `fonts/` | Fonts the app fetches only when text needs them: Noto Sans CJK SC (about 16 MB) for Chinese, Japanese and Korean, with its licence. Upload it with the rest; without it those characters show as boxes and the status bar says the download failed. |
 | `_headers`, `.htaccess` | Sample header rules for Netlify/Cloudflare Pages and Apache |
 
 There is no server-side code. Upload the folder's contents anywhere that serves static files.

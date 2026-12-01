@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::fonts::SystemCandidates;
-use craft::ui::fonts::{EmbeddedFace, I18nScripts, UiFonts};
+use craft::ui::fonts::{EmbeddedFace, I18nScripts, ServedFace, UiFonts};
 #[cfg(test)]
 use craft::ui::fonts::{FontRef, Stack};
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -16,33 +16,25 @@ use crate::i18n::Lang;
 // PLAN(chrome-w12): build.rs embeds the craft faces into `craft_fonts.rs`
 pub static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
+/// The craft-fonts faces a web build serves beside its wasm, fetched when text needs them: the CJK face
+/// (#1429, #5621). Empty in a native build, which reads installed fonts, and without `CRAFT_FONTS_DIR`. The
+/// web app fetches them for the interface (through the stack's fetcher) and for documents.
+pub static SERVED_FONTS: &[ServedFace] = include!(concat!(env!("OUT_DIR"), "/craft_served_fonts.rs"));
+
 /// The interface fonts for `lang`: the embedded craft faces, ordered by the language's scripts,
-/// and installed system fonts loaded on demand where the platform has them.
+/// then the served ones (fetched once a fetcher is given, [`UiFonts::fetcher`]), and installed
+/// system fonts loaded on demand where the platform has them.
 pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let codes: Vec<&str> = Lang::all().map(Lang::code).collect();
     let os_locale = wordcraft_engine::system_locale();
-    let fonts = UiFonts::new(&I18nScripts).craft_faces(CRAFT_FONTS).languages(&codes).ui_language(lang.code());
+    let fonts = UiFonts::new(&I18nScripts).craft_faces(CRAFT_FONTS).served_faces(SERVED_FONTS).languages(&codes).ui_language(lang.code());
     let fonts = match os_locale {
         Some(locale) => fonts.os_locale(locale),
         None => fonts,
     };
     #[cfg(not(target_arch = "wasm32"))]
     let fonts = fonts.on_demand(Arc::new(SystemCandidates));
-    #[cfg(target_arch = "wasm32")]
-    let fonts = fonts.craft_faces(&web_han_faces());
     fonts
-}
-
-/// The document font database's Han faces as interface faces, for the web build: a browser has no
-/// system fonts to fall back on, and the web build embeds no interface CJK face of its own. The
-/// bytes are the document copy's, so the face is embedded once (#1429, #5621).
-#[cfg(target_arch = "wasm32")]
-fn web_han_faces() -> Vec<EmbeddedFace> {
-    wordcraft_fonts::CRAFT_FONTS
-        .iter()
-        .filter(|f| f.scripts.contains(&"Hans"))
-        .map(|f| EmbeddedFace { family: f.family, style: f.style, scripts: f.scripts, index: 0, bytes: f.bytes, role: None })
-        .collect()
 }
 
 #[cfg(test)]

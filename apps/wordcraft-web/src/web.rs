@@ -22,6 +22,7 @@ use wordcraft_ui_egui::prefs::Prefs;
 use wordcraft_ui_egui::{Services, WordApp};
 
 mod font_store;
+mod served_fonts;
 const CANVAS_ID: &str = "wordcraft_canvas";
 const LOADING_ID: &str = "wordcraft_loading";
 
@@ -88,7 +89,9 @@ pub fn start() {
                         .app_id("wordcraft")
                         .system(SystemReader::start(waker(&ctx)))
                         .clipboard(Clipboard::new(event_clipboard));
-                    if let Err(e) = embed::install(&ctx, spec, &wordcraft_ui_egui::ui_fonts(lang)) {
+                    // CJK faces are served beside the wasm and fetched when text needs them (#1429).
+                    let fonts = wordcraft_ui_egui::ui_fonts(lang).fetcher(Arc::new(served_fonts::BrowserFetcher::new(ctx.clone())));
+                    if let Err(e) = embed::install(&ctx, spec, &fonts) {
                         log::error!("wordcraft-web: the UI runtime did not install: {e:?}");
                     }
 
@@ -209,6 +212,9 @@ impl eframe::App for WebShell {
         for msg in msgs {
             self.app.status(msg);
         }
+        for (msg, long) in served_fonts::take_news() {
+            if long { self.app.status_long(msg) } else { self.app.status(msg) }
+        }
         self.app.logic(ctx);
         if let Some(author) = &self.author {
             author.keep_own_author(&self.settings);
@@ -240,6 +246,8 @@ impl eframe::App for WebShell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // No `embed::before_ui`: it fits and routes a native window, and the page's canvas is neither.
         self.app.ui(ui);
+        // After the frame's layout, which notes the characters no loaded font has.
+        served_fonts::fetch_for_document(ui.ctx());
     }
 }
 
